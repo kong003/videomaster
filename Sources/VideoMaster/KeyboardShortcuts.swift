@@ -1,0 +1,145 @@
+import AppKit
+import SwiftUI
+import Carbon.HIToolbox
+
+/// Wiedergabe-Tastenkürzel nach Vorbild von Final Cut Pro.
+///
+/// Umgesetzt als lokaler NSEvent-Monitor statt SwiftUI-`.keyboardShortcut`, weil
+/// - J/K/L gedrückt *gehalten* werden (K+L = Zeitlupe), wofür keyUp und Key-Repeat nötig sind,
+/// - die Kürzel unabhängig davon funktionieren sollen, welcher Bereich gerade den Fokus hat.
+/// Tasten werden über den physischen keyCode erkannt (wie Final Cut), damit sie auch auf
+/// deutscher Tastatur an derselben Stelle liegen. Ausnahme: Zoom (+ / -), dort zählt das Zeichen.
+@MainActor
+final class KeyboardController {
+    private weak var model: AppModel?
+    private var monitor: Any?
+    private var kHeld = false
+    private var slowKey: UInt16?   // J oder L, wird bei gehaltenem K gehalten → Zeitlupe
+
+    init(model: AppModel) {
+        self.model = model
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self else { return event }
+                return self.handle(event) ? nil : event
+            }
+        }
+    }
+
+    /// Liefert true, wenn das Ereignis verarbeitet (und damit verschluckt) wurde.
+    private func handle(_ e: NSEvent) -> Bool {
+        guard let model, model.player.currentItem != nil else { return false }
+        // Während in einem Textfeld getippt wird (z. B. Belichtungs-Einstellungen), nichts abfangen.
+        if e.window?.firstResponder is NSText { return false }
+
+        let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
+        let code = Int(e.keyCode)
+
+        if e.type == .keyUp {
+            if code == kVK_ANSI_K { kHeld = false; return true }
+            if (code == kVK_ANSI_J || code == kVK_ANSI_L), mods.isEmpty {
+                if let s = slowKey, Int(s) == code { slowKey = nil; model.pause() }
+                return true
+            }
+            return false
+        }
+
+        switch (code, mods) {
+        // Abspielen / Pause
+        case (kVK_Space, []):
+            if !e.isARepeat { model.togglePlay() }
+        case (kVK_ANSI_K, []):
+            kHeld = true
+            if !e.isARepeat { model.pause() }
+        case (kVK_ANSI_L, []), (kVK_ANSI_J, []):
+            let dir = code == kVK_ANSI_L ? 1 : -1
+            if kHeld {
+                // K gehalten: kurz tippen = 1 Bild, halten = Zeitlupe (halbe Geschwindigkeit)
+                if e.isARepeat {
+                    if slowKey == nil { slowKey = e.keyCode; model.setRate(0.5 * Double(dir)) }
+                } else {
+                    model.step(dir)
+                }
+            } else if !e.isARepeat {
+                model.shuttle(dir)
+            }
+
+        // Bildweise / sprungweise bewegen
+        case (kVK_LeftArrow, []): model.step(-1)
+        case (kVK_RightArrow, []): model.step(1)
+        case (kVK_LeftArrow, [.shift]): model.step(-10)
+        case (kVK_RightArrow, [.shift]): model.step(10)
+        case (kVK_LeftArrow, [.option]): model.skip(-5)
+        case (kVK_RightArrow, [.option]): model.skip(5)
+        case (kVK_Home, []), (kVK_LeftArrow, [.command]): model.seek(0)
+        case (kVK_End, []), (kVK_RightArrow, [.command]): model.seek(model.duration)
+
+        // Markierungen (in Final Cut: ↑/↓ = Schnittpunkte, ctrl-; / ctrl-' = Marker)
+        case (kVK_UpArrow, []), (kVK_ANSI_Semicolon, [.control]): model.previousMarker()
+        case (kVK_DownArrow, []), (kVK_ANSI_Quote, [.control]): model.nextMarker()
+
+        // Schleife
+        case (kVK_ANSI_L, [.command]): model.loop.toggle()
+
+        // Timeline-Zoom
+        case (kVK_ANSI_Z, [.shift]): model.fitAll()
+        case (_, [.command]) where ["+", "="].contains(e.charactersIgnoringModifiers ?? ""):
+            model.zoom(by: 0.5)
+        case (_, [.command]) where e.charactersIgnoringModifiers == "-":
+            model.zoom(by: 2)
+
+        default:
+            return false
+        }
+        return true
+    }
+}
+
+/// Eine Zeile der Kürzel-Übersicht.
+struct ShortcutInfo: Identifiable {
+    let keys: String
+    let action: String
+    var id: String { keys }
+
+    static let all: [(String, [ShortcutInfo])] = [
+        ("Abspielen", [
+            .init(keys: "Leertaste", action: "Abspielen / Pause"),
+            .init(keys: "L", action: "Vorwärts abspielen – mehrfach drücken: 2×, 4×, 8×, 16×, 32×"),
+            .init(keys: "J", action: "Rückwärts abspielen – mehrfach drücken: schneller"),
+            .init(keys: "K", action: "Stopp"),
+            .init(keys: "K + L / K + J halten", action: "Zeitlupe (½×) vorwärts / rückwärts"),
+            .init(keys: "K halten, L / J tippen", action: "Ein Bild vor / zurück"),
+            .init(keys: "⌘L", action: "Schleife ein/aus"),
+        ]),
+        ("Navigieren", [
+            .init(keys: "← / →", action: "Ein Bild zurück / vor"),
+            .init(keys: "⇧← / ⇧→", action: "10 Bilder zurück / vor"),
+            .init(keys: "⌥← / ⌥→", action: "5 Sekunden zurück / vor"),
+            .init(keys: "Pos1 / Ende  (fn← / fn→)", action: "Anfang / Ende"),
+            .init(keys: "↑ / ↓", action: "Vorherige / nächste Markierung"),
+            .init(keys: "⌃Ö / ⌃Ä", action: "Vorherige / nächste Markierung (Final-Cut-Belegung)"),
+        ]),
+        ("Timeline", [
+            .init(keys: "⌘+ / ⌘−", action: "Hineinzoomen / Herauszoomen"),
+            .init(keys: "⇧Z", action: "Ganze Länge anzeigen"),
+        ]),
+    ]
+}
+
+struct ShortcutsPopover: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Tastenkürzel (wie Final Cut Pro)").font(.headline)
+            ForEach(ShortcutInfo.all, id: \.0) { group, items in
+                Text(group).font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 4)
+                ForEach(items) { s in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(s.keys).font(.callout.monospaced().bold()).frame(width: 170, alignment: .leading)
+                        Text(s.action).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(14).frame(width: 470)
+    }
+}

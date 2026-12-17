@@ -67,6 +67,7 @@ struct ContentView: View {
     @State private var showMarkers = false
     @State private var showExposure = false
     @State private var showLegend = false
+    @State private var showShortcuts = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -109,6 +110,10 @@ struct ContentView: View {
             ToolbarItem {
                 Button { showLegend.toggle() } label: { Label("Legende", systemImage: "questionmark.circle") }
                     .popover(isPresented: $showLegend) { LegendPopover() }
+            }
+            ToolbarItem {
+                Button { showShortcuts.toggle() } label: { Label("Tastenkürzel", systemImage: "keyboard") }
+                    .popover(isPresented: $showShortcuts) { ShortcutsPopover() }
             }
             ToolbarItem { StatusBadge().frame(minWidth: 20, minHeight: 20) }
         }
@@ -182,19 +187,26 @@ struct TransportBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button { model.previousMarker() } label: { Image(systemName: "flag.slash") }.help("Vorherige Markierung")
-            Button { model.skip(-5) } label: { Image(systemName: "gobackward.5") }.keyboardShortcut(.leftArrow, modifiers: .option)
-            Button { model.step(-1) } label: { Image(systemName: "backward.frame") }.keyboardShortcut(.leftArrow, modifiers: [])
+            Button { model.previousMarker() } label: { Image(systemName: "flag.slash") }.help("Vorherige Markierung (↑)")
+            Button { model.skip(-5) } label: { Image(systemName: "gobackward.5") }.help("5 s zurück (⌥←)")
+            Button { model.step(-1) } label: { Image(systemName: "backward.frame") }.help("Ein Bild zurück (←)")
             Button { model.togglePlay() } label: {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").frame(width: 22)
-            }.keyboardShortcut(.space, modifiers: [])
-            Button { model.step(1) } label: { Image(systemName: "forward.frame") }.keyboardShortcut(.rightArrow, modifiers: [])
-            Button { model.skip(5) } label: { Image(systemName: "goforward.5") }.keyboardShortcut(.rightArrow, modifiers: .option)
-            Button { model.nextMarker() } label: { Image(systemName: "flag") }.help("Nächste Markierung")
+            }.help("Abspielen / Pause (Leertaste, J / K / L)")
+            Button { model.step(1) } label: { Image(systemName: "forward.frame") }.help("Ein Bild vor (→)")
+            Button { model.skip(5) } label: { Image(systemName: "goforward.5") }.help("5 s vor (⌥→)")
+            Button { model.nextMarker() } label: { Image(systemName: "flag") }.help("Nächste Markierung (↓)")
+            Toggle(isOn: $model.loop) { Image(systemName: "repeat") }
+                .toggleStyle(.button).help("Schleife (⌘L)")
 
             Text("\(timecode(playback.time)) / \(timecode(model.duration))")
                 .font(.system(.body, design: .monospaced))
                 .padding(.leading, 8)
+            if playback.rate != 0 && playback.rate != 1 {
+                Text(rateLabel(playback.rate))
+                    .font(.system(.callout, design: .monospaced).bold())
+                    .foregroundStyle(.orange)
+            }
 
             Spacer()
 
@@ -209,12 +221,18 @@ struct TransportBar: View {
                        in: 0...max(0.1, model.duration - model.viewSpan))
                     .frame(width: 160)
             }
-            Button { model.zoom(by: 2) } label: { Image(systemName: "minus.magnifyingglass") }
-            Button { model.zoom(by: 0.5) } label: { Image(systemName: "plus.magnifyingglass") }
-            Button { model.fitAll() } label: { Text("Alles") }
+            Button { model.zoom(by: 2) } label: { Image(systemName: "minus.magnifyingglass") }.help("Herauszoomen (⌘−)")
+            Button { model.zoom(by: 0.5) } label: { Image(systemName: "plus.magnifyingglass") }.help("Hineinzoomen (⌘+)")
+            Button { model.fitAll() } label: { Text("Alles") }.help("Ganze Länge (⇧Z)")
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 12).padding(.vertical, 6)
+    }
+
+    func rateLabel(_ r: Float) -> String {
+        let a = abs(r)
+        let n = a < 1 ? "½" : String(format: "%g", a)
+        return r < 0 ? "◀ \(n)×" : "\(n)× ▶"
     }
 }
 

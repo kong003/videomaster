@@ -29,6 +29,8 @@ struct ComplianceStats {
 final class Playback: ObservableObject {
     @Published var time: Double = 0
     @Published var isPlaying = false
+    /// Aktuelle Abspielgeschwindigkeit (negativ = rückwärts), für die Anzeige im Transport.
+    @Published var rate: Float = 0
     @Published var scopeImage: CGImage?
     @Published var scopeStats = ScopeStats()
 }
@@ -48,6 +50,7 @@ final class AppModel: ObservableObject {
     @Published var markers: [Marker] = []
     @Published var stats = ComplianceStats()
     @Published var showImporter = false
+    @Published var loop = false
 
     @Published var viewStart = 0.0
     @Published var viewSpan = 1.0
@@ -83,6 +86,7 @@ final class AppModel: ObservableObject {
     private var audioTask: Task<Void, Never>?
     private var videoTask: Task<Void, Never>?
     private var pollTimer: Timer?
+    private var keyboard: KeyboardController?
 
     init() {
         let d = UserDefaults.standard
@@ -103,11 +107,23 @@ final class AppModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] s in self?.playback.isPlaying = (s != .paused) }
             .store(in: &cancellables)
+        player.publisher(for: \.rate)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] r in self?.playback.rate = r }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] n in
+                guard let self, self.loop, (n.object as? AVPlayerItem) === self.player.currentItem else { return }
+                self.seek(0); self.player.play()
+            }
+            .store(in: &cancellables)
 
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollFrame() }
         }
         RunLoop.main.add(pollTimer!, forMode: .common)
+        keyboard = KeyboardController(model: self)
     }
 
     // MARK: Laden
@@ -186,6 +202,34 @@ final class AppModel: ObservableObject {
             if duration > 0, playback.time >= duration - 0.05 { seek(0) }
             player.play()
         }
+    }
+
+    func pause() { player.pause() }
+
+    /// J/L wie in Final Cut: erster Druck spielt mit 1×, jeder weitere verdoppelt (bis 32×).
+    /// Druck in Gegenrichtung startet wieder mit 1× in die andere Richtung.
+    func shuttle(_ direction: Int) {
+        guard player.currentItem != nil else { return }
+        let r = Double(player.rate) * Double(direction)
+        setRate(r >= 1 ? min(r * 2, 32) * Double(direction) : Double(direction))
+    }
+
+    /// Setzt die Geschwindigkeit; begrenzt auf das, was das Medium kann.
+    func setRate(_ rate: Double) {
+        guard let item = player.currentItem else { return }
+        var r = rate
+        if r < 0 {
+            guard item.canPlayReverse else { return }
+            if r < -1, !item.canPlayFastReverse { r = -1 }
+            if r > -1, !item.canPlaySlowReverse { r = -1 }
+            if playback.time <= 0.01 { return }
+        } else if r > 0 {
+            if r > 2, !item.canPlayFastForward { r = 2 }
+            if r < 1, !item.canPlaySlowForward { r = 1 }
+            if duration > 0, playback.time >= duration - 0.05 { seek(0) }
+        }
+        player.rate = Float(r)
+        scopeDirty = true
     }
 
     func seek(_ t: Double) {

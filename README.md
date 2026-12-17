@@ -8,6 +8,26 @@ macOS-Videoplayer für das Mastering (SwiftUI, AVFoundation).
 - Automatische Markierungen für Über-/Unterbelichtung und True-Peak-Überschreitungen (Liste über „Markierungen“ in der Toolbar)
 - Presets: YouTube, Spotify, Apple Music, Amazon, TIDAL, Deezer, SoundCloud, Podcast, EBU R128, ATSC A/85, ARIB, OP-59, Netflix
 
+## Tastenkürzel (wie Final Cut Pro)
+
+| Taste | Funktion |
+|---|---|
+| Leertaste | Abspielen / Pause |
+| L / J | Vorwärts / rückwärts abspielen; mehrfach drücken = 2×, 4×, 8×, 16×, 32× |
+| K | Stopp |
+| K + L / K + J halten | Zeitlupe (½×) vorwärts / rückwärts |
+| K halten, L / J tippen | Ein Bild vor / zurück |
+| ← / → | Ein Bild zurück / vor |
+| ⇧← / ⇧→ | 10 Bilder zurück / vor |
+| ⌥← / ⌥→ | 5 Sekunden zurück / vor |
+| Pos1 / Ende (fn← / fn→), ⌘← / ⌘→ | Anfang / Ende |
+| ↑ / ↓, ⌃Ö / ⌃Ä | Vorherige / nächste Markierung |
+| ⌘L | Schleife ein/aus |
+| ⌘+ / ⌘− | Timeline hinein-/herauszoomen |
+| ⇧Z | Ganze Länge anzeigen |
+
+In der App: Toolbar-Button „Tastenkürzel“.
+
 Bauen: `./build_app.sh` → `build/VideoMaster.app`  (nur Command Line Tools nötig)
 Tests ohne GUI: `VIDEOMASTER_SELFTEST=/pfad/video.mp4 .build/release/VideoMaster`
 
