@@ -109,7 +109,11 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
         player.publisher(for: \.rate)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] r in self?.playback.rate = r }
+            .sink { [weak self] r in
+                self?.playback.rate = r
+                // AVPlayer gibt Ton rückwärts nur knackend wieder → rückwärts stumm.
+                self?.player.isMuted = r < 0
+            }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)
             .receive(on: DispatchQueue.main)
@@ -136,6 +140,8 @@ final class AppModel: ObservableObject {
         playback.time = 0; playback.scopeImage = nil; lastBuffer = nil
 
         let item = AVPlayerItem(url: url)
+        // Hochwertige Zeitdehnung für J/K/L (½×, 2×…, rückwärts); der Standard knackt dabei.
+        item.audioTimePitchAlgorithm = .spectral
         let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
         ])

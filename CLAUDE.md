@@ -16,6 +16,8 @@ macOS-Mastering-Videoplayer (SwiftUI + AVFoundation, Swift Package, macOS 14+). 
 - Tasten werden über den **physischen keyCode** erkannt (wie Final Cut), damit sie auf deutscher Tastatur an gleicher Stelle liegen (⌃; / ⌃' → ⌃Ö / ⌃Ä). Ausnahme Zoom: dort zählt das Zeichen (`+`, `=`, `-`, `Z`) – sonst läge ⇧Z auf deutscher Tastatur auf der Y-Taste; ⌘+ wird auch mit ⇧ akzeptiert (US-Tastatur).
 - Ist ein Textfeld fokussiert (`firstResponder is NSText`), werden keine Tasten abgefangen.
 - J/L-Logik: erster Druck 1×, jeder weitere verdoppelt bis 32×; Druck in Gegenrichtung startet mit 1× in die andere Richtung. `setRate` begrenzt auf `canPlayReverse/FastReverse/SlowReverse/FastForward/SlowForward` des AVPlayerItem.
+- K + J/L: Reihenfolge egal (Nutzerwunsch, wie Final Cut). Gehaltene J/L-Tasten werden selbst mitgeführt, nicht über Key-Repeat (der wiederholt nur die zuletzt gedrückte Taste). K zuerst + J/L: 1 Bild, nach 0,2 s weiter gehalten → Zeitlupe ½×. Loslassen einer der Tasten → Pause.
+- Ton: `audioTimePitchAlgorithm = .spectral` für Zeitlupe/schnell. Rückwärts ist der Ton **stumm** (`player.isMuted = rate < 0`), weil AVPlayer ihn rückwärts nur knackend wiedergibt (auch mit .spectral, vom Nutzer gehört).
 - ↑/↓ springen zu Markierungen (in Final Cut sind das Schnittpunkte – die gibt es hier nicht, Markierungen sind das nächstliegende Pendant).
 - Option+←/→ = 5 s blieb wie vorher (kein FCP-Standard, aber bestehende Belegung).
 - Neu: Schleife (`AppModel.loop`, ⌘L, Toggle im Transport), Geschwindigkeitsanzeige neben dem Timecode bei ≠ 1×, Toolbar-Popover „Tastenkürzel“.

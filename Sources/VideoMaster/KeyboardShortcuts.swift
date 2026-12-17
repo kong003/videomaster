@@ -5,7 +5,7 @@ import Carbon.HIToolbox
 /// Wiedergabe-Tastenkürzel nach Vorbild von Final Cut Pro.
 ///
 /// Umgesetzt als lokaler NSEvent-Monitor statt SwiftUI-`.keyboardShortcut`, weil
-/// - J/K/L gedrückt *gehalten* werden (K+L = Zeitlupe), wofür keyUp und Key-Repeat nötig sind,
+/// - J/K/L gedrückt *gehalten* werden (K+L = Zeitlupe, egal in welcher Reihenfolge), wofür keyUp nötig ist,
 /// - die Kürzel unabhängig davon funktionieren sollen, welcher Bereich gerade den Fokus hat.
 /// Tasten werden über den physischen keyCode erkannt (wie Final Cut), damit sie auch auf
 /// deutscher Tastatur an derselben Stelle liegen. Ausnahme: Zoom (+ / -), dort zählt das Zeichen.
@@ -14,7 +14,9 @@ final class KeyboardController {
     private weak var model: AppModel?
     private var monitor: Any?
     private var kHeld = false
-    private var slowKey: UInt16?   // J oder L, wird bei gehaltenem K gehalten → Zeitlupe
+    private var heldJL: Set<Int> = []   // aktuell gedrückte J/L-Tasten
+    private var slowKey: Int?           // J oder L, mit K zusammen gehalten → Zeitlupe
+    private var slowTimer: Timer?
 
     init(model: AppModel) {
         self.model = model
@@ -41,6 +43,17 @@ final class KeyboardController {
         if !rect.contains(e.locationInWindow) { window.makeFirstResponder(nil) }
     }
 
+    private func startSlow(_ code: Int, _ model: AppModel) {
+        slowTimer?.invalidate(); slowTimer = nil
+        slowKey = code
+        model.setRate(code == kVK_ANSI_L ? 0.5 : -0.5)
+    }
+
+    private func endSlow(_ model: AppModel) {
+        slowTimer?.invalidate(); slowTimer = nil
+        if slowKey != nil { slowKey = nil; model.pause() }
+    }
+
     /// Liefert true, wenn das Ereignis verarbeitet (und damit verschluckt) wurde.
     private func handle(_ e: NSEvent) -> Bool {
         guard let model, model.player.currentItem != nil else { return false }
@@ -51,10 +64,15 @@ final class KeyboardController {
         let code = Int(e.keyCode)
 
         if e.type == .keyUp {
-            if code == kVK_ANSI_K { kHeld = false; return true }
-            if (code == kVK_ANSI_J || code == kVK_ANSI_L), mods.isEmpty {
-                if let s = slowKey, Int(s) == code { slowKey = nil; model.pause() }
+            if code == kVK_ANSI_K {
+                kHeld = false
+                endSlow(model)
                 return true
+            }
+            if code == kVK_ANSI_J || code == kVK_ANSI_L {
+                heldJL.remove(code)
+                if slowKey == code { endSlow(model) }
+                return mods.isEmpty
             }
             return false
         }
@@ -63,19 +81,27 @@ final class KeyboardController {
         // Abspielen / Pause
         case (kVK_Space, []):
             if !e.isARepeat { model.togglePlay() }
+        // K + J/L in beliebiger Reihenfolge: zusammen gehalten = Zeitlupe (½×),
+        // K halten und J/L kurz tippen = ein Bild. Unabhängig von der Tastenwiederholung.
         case (kVK_ANSI_K, []):
+            guard !e.isARepeat else { break }
             kHeld = true
-            if !e.isARepeat { model.pause() }
+            if let jl = heldJL.first { startSlow(jl, model) } else { model.pause() }
         case (kVK_ANSI_L, []), (kVK_ANSI_J, []):
+            guard !e.isARepeat else { break }
+            heldJL.insert(code)
             let dir = code == kVK_ANSI_L ? 1 : -1
             if kHeld {
-                // K gehalten: kurz tippen = 1 Bild, halten = Zeitlupe (halbe Geschwindigkeit)
-                if e.isARepeat {
-                    if slowKey == nil { slowKey = e.keyCode; model.setRate(0.5 * Double(dir)) }
-                } else {
-                    model.step(dir)
+                model.step(dir)
+                slowTimer?.invalidate()
+                slowTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let model = self.model, self.kHeld,
+                              self.heldJL.contains(code), self.slowKey == nil else { return }
+                        self.startSlow(code, model)
+                    }
                 }
-            } else if !e.isARepeat {
+            } else {
                 model.shuttle(dir)
             }
 
