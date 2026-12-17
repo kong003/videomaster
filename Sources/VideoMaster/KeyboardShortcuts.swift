@@ -23,6 +23,22 @@ final class KeyboardController {
             let handled = MainActor.assumeIsolated { self?.handle(event) ?? false }
             return handled ? nil : event
         }
+        // Klick außerhalb eines bearbeiteten Textfelds (Timeline, Video …) beendet die Eingabe,
+        // damit die Tastenkürzel wieder greifen. SwiftUI-Flächen übernehmen den Fokus sonst nicht.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { event in
+            MainActor.assumeIsolated { KeyboardController.endEditingIfOutside(event) }
+            return event
+        }
+    }
+
+    private var clickMonitor: Any?
+
+    private static func endEditingIfOutside(_ e: NSEvent) {
+        guard let window = e.window,
+              let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+              let field = editor.delegate as? NSView else { return }
+        let rect = field.convert(field.bounds, to: nil)
+        if !rect.contains(e.locationInWindow) { window.makeFirstResponder(nil) }
     }
 
     /// Liefert true, wenn das Ereignis verarbeitet (und damit verschluckt) wurde.
