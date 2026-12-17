@@ -19,10 +19,9 @@ final class KeyboardController {
     init(model: AppModel) {
         self.model = model
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return event }
-                return self.handle(event) ? nil : event
-            }
+            // Rückgabe als Bool, weil NSEvent nicht Sendable ist (Swift-6-Fehler sonst).
+            let handled = MainActor.assumeIsolated { self?.handle(event) ?? false }
+            return handled ? nil : event
         }
     }
 
@@ -81,9 +80,12 @@ final class KeyboardController {
         // Schleife
         case (kVK_ANSI_L, [.command]): model.loop.toggle()
 
-        // Timeline-Zoom
-        case (kVK_ANSI_Z, [.shift]): model.fitAll()
-        case (_, [.command]) where ["+", "="].contains(e.charactersIgnoringModifiers ?? ""):
+        // Timeline-Zoom – hier zählt das Zeichen, nicht die Position: Z liegt auf deutscher
+        // Tastatur dort, wo auf US-Tastatur Y ist; „+“ braucht auf US-Tastatur ⇧.
+        case (_, [.shift]) where e.charactersIgnoringModifiers?.lowercased() == "z":
+            model.fitAll()
+        case (_, [.command]) where ["+", "="].contains(e.charactersIgnoringModifiers ?? ""),
+             (_, [.command, .shift]) where ["+", "="].contains(e.charactersIgnoringModifiers ?? ""):
             model.zoom(by: 0.5)
         case (_, [.command]) where e.charactersIgnoringModifiers == "-":
             model.zoom(by: 2)

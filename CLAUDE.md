@@ -13,7 +13,7 @@ macOS-Mastering-Videoplayer (SwiftUI + AVFoundation, Swift Package, macOS 14+). 
 ### Tastenkürzel nach Final Cut Pro (Dez. 2026)
 - Wunsch des Nutzers: Playback-Shortcuts wie in Final Cut (J/K/L, Leertaste usw.).
 - Umgesetzt als **lokaler `NSEvent`-Monitor** (`KeyboardController`), nicht mit SwiftUI `.keyboardShortcut`: J/K/L brauchen keyUp und Key-Repeat (K+L halten = Zeitlupe, K halten + L tippen = Einzelbild), und die Kürzel sollen unabhängig vom Fokus gelten. Die bisherigen `.keyboardShortcut`-Modifier an den Transport-Buttons wurden deshalb entfernt (sonst doppelte Auslösung); Buttons haben stattdessen Tooltips mit der Taste.
-- Tasten werden über den **physischen keyCode** erkannt (wie Final Cut), damit sie auf deutscher Tastatur an gleicher Stelle liegen (⌃; / ⌃' → ⌃Ö / ⌃Ä). Ausnahme Zoom: dort zählt das Zeichen (`+`, `=`, `-`).
+- Tasten werden über den **physischen keyCode** erkannt (wie Final Cut), damit sie auf deutscher Tastatur an gleicher Stelle liegen (⌃; / ⌃' → ⌃Ö / ⌃Ä). Ausnahme Zoom: dort zählt das Zeichen (`+`, `=`, `-`, `Z`) – sonst läge ⇧Z auf deutscher Tastatur auf der Y-Taste; ⌘+ wird auch mit ⇧ akzeptiert (US-Tastatur).
 - Ist ein Textfeld fokussiert (`firstResponder is NSText`), werden keine Tasten abgefangen.
 - J/L-Logik: erster Druck 1×, jeder weitere verdoppelt bis 32×; Druck in Gegenrichtung startet mit 1× in die andere Richtung. `setRate` begrenzt auf `canPlayReverse/FastReverse/SlowReverse/FastForward/SlowForward` des AVPlayerItem.
 - ↑/↓ springen zu Markierungen (in Final Cut sind das Schnittpunkte – die gibt es hier nicht, Markierungen sind das nächstliegende Pendant).

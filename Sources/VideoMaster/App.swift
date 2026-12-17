@@ -16,7 +16,9 @@ struct VideoMasterApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("VideoMaster") {
+        // Ein einziges Fenster: alle Ansichten teilen sich ein AppModel. Mit WindowGroup öffnete
+        // jedes „Öffnen mit…“ / jeder Neustart mit Datei ein weiteres Fenster.
+        Window("VideoMaster", id: "main") {
             ContentView()
                 .environmentObject(model)
                 .environmentObject(model.playback)
