@@ -68,6 +68,7 @@ struct ContentView: View {
     @State private var showExposure = false
     @State private var showLegend = false
     @State private var showShortcuts = false
+    @State private var showNormalize = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -98,6 +99,12 @@ struct ContentView: View {
                 }
                 .frame(width: 260)
                 .help(LoudnessPresets.preset(id: model.audioPresetID)?.note ?? "Eigene Werte")
+            }
+            ToolbarItem {
+                Button { showNormalize.toggle() } label: { Label("Normalisieren", systemImage: "speaker.wave.2.circle") }
+                    .help(String(format: "Ton auf den Zielwert (%.1f LUFS) normalisieren und als neue Datei speichern", model.target))
+                    .disabled(model.url == nil)
+                    .popover(isPresented: $showNormalize) { NormalizePopover() }
             }
             ToolbarItem {
                 Button { showExposure.toggle() } label: { Label("Belichtung", systemImage: "sun.max") }
@@ -363,5 +370,103 @@ struct LegendPopover: View {
             Text(name).font(.callout.bold()).frame(width: 90, alignment: .leading)
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+struct NormalizePopover: View {
+    @EnvironmentObject var model: AppModel
+    @State private var lossy = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Lautheit normalisieren").font(.headline)
+            let preset = LoudnessPresets.preset(id: model.audioPresetID)?.name ?? "Benutzerdefiniert"
+            row("Ziel", String(format: "%.1f LUFS, True Peak ≤ %.1f dBTP", model.target, model.truePeakLimit))
+            row("Standard", preset)
+            Divider()
+            if let a = model.audio {
+                row("Gemessen", String(format: "%.1f LUFS, True Peak %.1f dBTP", a.integrated, a.truePeak))
+                if let plan = model.normalizePlan(lossy: lossy) {
+                    row("Anpassung", String(format: plan.needsLimiter ? "ca. %+.1f dB + Limiter" : "%+.1f dB", plan.gain)).bold()
+                    if plan.needsLimiter {
+                        Text(String(format: "Der True Peak läge danach bei %+.1f dBTP. Ein True-Peak-Limiter begrenzt die Spitzen auf %.1f dBTP. Weil das Lautheit kostet, wird die Verstärkung beim Export automatisch nachgeregelt, bis das Ziel erreicht ist.",
+                                    plan.predictedPeak, plan.ceiling))
+                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if abs(plan.gain) < 0.05 {
+                        Text("Der Ton liegt bereits auf dem Zielwert.").font(.caption).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Kein messbarer Ton (Stille) – Normalisieren nicht möglich.").font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                switch model.audioStatus {
+                case .running(let p): HStack { ProgressView(value: p).frame(width: 80); Text("Lautheit wird gemessen …").font(.caption) }
+                default: Text("Keine Lautheitsmessung vorhanden (keine Audiospur?).").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            status
+            Text("Das Bild wird unverändert kopiert (keine Neukodierung); nur der Ton wird angepasst. Das Original bleibt erhalten.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12).frame(width: 380)
+        .task(id: model.url) {
+            if let u = model.url { lossy = await Normalizer.isLossy(source: u, destExtension: u.pathExtension) }
+        }
+    }
+
+    @ViewBuilder var status: some View {
+        switch model.normalizeStatus {
+        case .running(let p):
+            HStack {
+                ProgressView(value: p)
+                Text("\(Int(p * 100)) %").font(.caption.monospacedDigit()).frame(width: 36)
+                Button("Abbrechen") { model.cancelNormalize() }
+            }
+        case .verifying:
+            HStack { ProgressView().controlSize(.small); Text("Ergebnis wird nachgemessen …").font(.caption) }
+        case .done(let url, let i, let tp):
+            VStack(alignment: .leading, spacing: 6) {
+                Label(String(format: "Gespeichert: %.1f LUFS, True Peak %.1f dBTP", i, tp), systemImage: "checkmark.circle")
+                    .foregroundStyle(.green).font(.callout)
+                Text(url.lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                HStack {
+                    Button("Öffnen") { model.load(url) }
+                    Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    Spacer()
+                    saveButton
+                }
+            }
+        case .failed(let m):
+            Text(m).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            saveButton
+        case .idle:
+            saveButton
+        }
+    }
+
+    var saveButton: some View {
+        Button("Normalisiertes Video speichern …") { save() }
+            .keyboardShortcut(.defaultAction)
+            .disabled(model.normalizePlan(lossy: lossy) == nil)
+    }
+
+    func save() {
+        guard let src = model.url else { return }
+        let panel = NSSavePanel()
+        let ext = src.pathExtension.isEmpty ? "mov" : src.pathExtension
+        let stem = src.deletingPathExtension().lastPathComponent
+        panel.nameFieldStringValue = "\(stem) (\(String(format: "%g", model.target)) LUFS).\(ext)"
+        panel.directoryURL = src.deletingLastPathComponent()
+        if let t = UTType(filenameExtension: ext) { panel.allowedContentTypes = [t] }
+        panel.canCreateDirectories = true
+        panel.message = "Kopie mit normalisiertem Ton speichern"
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        model.normalize(to: dest)
+    }
+
+    func row(_ k: String, _ v: String) -> Text {
+        Text("\(k):  ").foregroundStyle(.secondary) + Text(v)
     }
 }

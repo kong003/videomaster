@@ -16,6 +16,15 @@ enum MeterMode: String, CaseIterable, Identifiable {
     var title: String { self == .shortTerm ? "Kurzzeit (3 s)" : "Momentan (400 ms)" }
 }
 
+enum NormalizeStatus: Equatable {
+    case idle
+    case running(Double)
+    case verifying
+    /// Fertig: Datei und nachgemessene Werte
+    case done(URL, integrated: Double, truePeak: Double)
+    case failed(String)
+}
+
 enum LoudClass { case silent, ok, nearHigh, high, nearLow, low }
 
 struct ComplianceStats {
@@ -51,6 +60,7 @@ final class AppModel: ObservableObject {
     @Published var stats = ComplianceStats()
     @Published var showImporter = false
     @Published var loop = false
+    @Published var normalizeStatus: NormalizeStatus = .idle
 
     @Published var viewStart = 0.0
     @Published var viewSpan = 1.0
@@ -85,6 +95,7 @@ final class AppModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var audioTask: Task<Void, Never>?
     private var videoTask: Task<Void, Never>?
+    private var normalizeTask: Task<Void, Never>?
     private var pollTimer: Timer?
     private var keyboard: KeyboardController?
 
@@ -136,6 +147,7 @@ final class AppModel: ObservableObject {
         audioTask?.cancel(); videoTask?.cancel()
         self.url = url
         audio = nil; exposure = nil; markers = []; stats = ComplianceStats()
+        if normalizeTask == nil { normalizeStatus = .idle }
         audioStatus = .running(0); exposureStatus = .running(0)
         playback.time = 0; playback.scopeImage = nil; lastBuffer = nil
 
@@ -311,6 +323,44 @@ final class AppModel: ObservableObject {
         d.set(target, forKey: "target"); d.set(tolerance, forKey: "tolerance"); d.set(truePeakLimit, forKey: "truePeak")
         d.set(exposurePresetID, forKey: "exposurePreset")
     }
+
+    // MARK: Normalisieren
+
+    /// Plan für die aktuelle Datei und den eingestellten Zielwert (nil, solange die Messung fehlt).
+    func normalizePlan(lossy: Bool) -> NormalizePlan? {
+        guard let a = audio else { return nil }
+        return NormalizePlan.make(analysis: a, target: target, truePeakLimit: truePeakLimit, lossy: lossy)
+    }
+
+    /// Schreibt eine Kopie mit Ton auf dem Zielwert nach `dest`, misst sie danach nach.
+    func normalize(to dest: URL) {
+        guard let src = url, audio != nil, normalizeTask == nil else { return }
+        normalizeStatus = .running(0)
+        normalizeTask = Task { [weak self] in
+            defer { self?.normalizeTask = nil }
+            do {
+                let lossy = await Normalizer.isLossy(source: src, destExtension: dest.pathExtension)
+                guard let plan = self?.normalizePlan(lossy: lossy) else { throw NormalizeError.noAudio }
+                let target = self?.target ?? 0
+                let gain = try await Normalizer.solveGain(source: src, plan: plan, target: target)
+                try await Normalizer.export(source: src, dest: dest, gainDB: gain, limiter: plan.needsLimiter,
+                                            ceilingDB: plan.ceiling) { p in
+                    Task { @MainActor in
+                        if case .running = self?.normalizeStatus { self?.normalizeStatus = .running(p) }
+                    }
+                }
+                self?.normalizeStatus = .verifying
+                let check = try await LoudnessAnalyzer.analyze(url: dest) { _ in }
+                self?.normalizeStatus = .done(dest, integrated: check?.integrated ?? .nan, truePeak: check?.truePeak ?? .nan)
+            } catch is CancellationError {
+                self?.normalizeStatus = .idle
+            } catch {
+                self?.normalizeStatus = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelNormalize() { normalizeTask?.cancel() }
 
     // MARK: Auswertung
 

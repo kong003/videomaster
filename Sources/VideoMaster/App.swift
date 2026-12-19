@@ -10,6 +10,15 @@ struct VideoMasterApp: App {
         if let path = ProcessInfo.processInfo.environment["VIDEOMASTER_RENDER"] {
             Task { @MainActor in await VideoMasterApp.renderTest(URL(fileURLWithPath: path), out: ProcessInfo.processInfo.environment["VIDEOMASTER_OUT"] ?? "/tmp/tl.png"); exit(0) }
         }
+        if let path = ProcessInfo.processInfo.environment["VIDEOMASTER_NORMALIZE"] {
+            let env = ProcessInfo.processInfo.environment
+            Task {
+                await VideoMasterApp.normalizeTest(URL(fileURLWithPath: path), out: URL(fileURLWithPath: env["VIDEOMASTER_OUT"] ?? "/tmp/normalized.mov"),
+                                                   target: Double(env["VIDEOMASTER_TARGET"] ?? "") ?? -14,
+                                                   truePeak: Double(env["VIDEOMASTER_TP"] ?? "") ?? -1)
+                exit(0)
+            }
+        }
         if let path = ProcessInfo.processInfo.environment["VIDEOMASTER_SELFTEST"] {
             Task { await VideoMasterApp.selfTest(URL(fileURLWithPath: path)); exit(0) }
         }
@@ -54,6 +63,26 @@ extension VideoMasterApp {
             let rep = NSBitmapImageRep(cgImage: img)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
         }
+    }
+
+    /// Headless-Test Normalisieren:
+    /// VIDEOMASTER_NORMALIZE=/pfad/in.mp4 VIDEOMASTER_OUT=/pfad/out.mp4 VIDEOMASTER_TARGET=-14 VIDEOMASTER_TP=-1 .../VideoMaster
+    static func normalizeTest(_ url: URL, out: URL, target: Double, truePeak: Double) async {
+        do {
+            guard let a = try await LoudnessAnalyzer.analyze(url: url, progress: { _ in }) else { print("Kein Ton"); return }
+            let lossy = await Normalizer.isLossy(source: url, destExtension: out.pathExtension)
+            guard let plan = NormalizePlan.make(analysis: a, target: target, truePeakLimit: truePeak, lossy: lossy) else { print("Stille"); return }
+            print(String(format: "Vorher  %.2f LUFS, TP %.2f dBTP → Gain %+.2f dB, Limiter %@ (Ceiling %.1f, %@)",
+                         a.integrated, a.truePeak, plan.gain, plan.needsLimiter ? "an" : "aus", plan.ceiling, lossy ? "AAC" : "PCM"))
+            let t0 = Date()
+            let gain = try await Normalizer.solveGain(source: url, plan: plan, target: target)
+            print(String(format: "Gain nach Limiter-Simulation %+.2f dB (%.1f s)", gain, Date().timeIntervalSince(t0)))
+            try await Normalizer.export(source: url, dest: out, gainDB: gain, limiter: plan.needsLimiter, ceilingDB: plan.ceiling) { _ in }
+            print(String(format: "Export %.1f s", Date().timeIntervalSince(t0)))
+            if let b = try await LoudnessAnalyzer.analyze(url: out, progress: { _ in }) {
+                print(String(format: "Nachher %.2f LUFS, TP %.2f dBTP, Dauer %.3f s (vorher %.3f s)", b.integrated, b.truePeak, b.duration, a.duration))
+            }
+        } catch { print("Fehler:", error) }
     }
 
     /// Headless-Test: VIDEOMASTER_SELFTEST=/pfad/video.mp4 .../VideoMaster

@@ -6,7 +6,8 @@ macOS-Mastering-Videoplayer (SwiftUI + AVFoundation, Swift Package, macOS 14+). 
 - `AppModel.swift` – zentrales Modell, AVPlayer, Wiedergabe-Funktionen (`togglePlay`, `pause`, `shuttle`, `setRate`, `seek`, `step`, `skip`, Marker-Sprünge, Zoom), Analysen.
 - `Playback` (in AppModel.swift) – separat beobachteter Wiedergabezustand (Zeit, isPlaying, rate), damit 30-Hz-Updates nicht alles neu zeichnen.
 - `KeyboardShortcuts.swift` – alle Wiedergabe-Tastenkürzel + Übersicht (`ShortcutInfo`, `ShortcutsPopover`).
-- `ContentView.swift` – Layout, Toolbar, TransportBar, Popovers.
+- `ContentView.swift` – Layout, Toolbar, TransportBar, Popovers (u. a. `NormalizePopover`).
+- `Normalizer.swift` – Lautheit normalisieren: `NormalizePlan`, Export (`Normalizer.export`), Verstärker + True-Peak-Limiter (`AudioGainProcessor`), `IntegratedMeter` für die Limiter-Simulation.
 
 ## Entscheidungen
 
@@ -22,3 +23,14 @@ macOS-Mastering-Videoplayer (SwiftUI + AVFoundation, Swift Package, macOS 14+). 
 - Option+←/→ = 5 s blieb wie vorher (kein FCP-Standard, aber bestehende Belegung).
 - Neu: Schleife (`AppModel.loop`, ⌘L, Toggle im Transport), Geschwindigkeitsanzeige neben dem Timecode bei ≠ 1×, Toolbar-Popover „Tastenkürzel“.
 - Stand: im Cloud-Container ohne Swift-Compiler geschrieben – **auf dem Mac noch nicht gebaut/getestet**.
+
+### Lautheit normalisieren (Dez. 2026)
+- Wunsch des Nutzers: Video auf Knopfdruck auf den eingestellten Zielwert (Preset bzw. „Ziel (LUFS)“) normalisieren.
+- Toolbar-Button „Normalisieren“ → Popover zeigt Ziel, Messwert, nötige Verstärkung und ob der Limiter greift → „Normalisiertes Video speichern …“ → Sicherungsdialog. Danach wird die neue Datei automatisch nachgemessen (Ergebnis im Popover, Buttons „Öffnen“ / „Im Finder zeigen“).
+- **Immer neue Datei**, Original wird nie überschrieben (gleicher Pfad wird abgelehnt). Vorschlag: `<Name> (-14 LUFS).<ext>` im Ordner des Originals.
+- **Bild wird nicht neu kodiert** (AVAssetReader/-Writer mit Passthrough, Pakete bitgenau gleich – mit ffmpeg-MD5 geprüft). Container bleibt (.mov/.mp4/.m4v). Nur Video- und Audiospuren werden übernommen (Untertitel/Timecode-Spuren entfallen).
+- Ton: PCM im .mov bleibt PCM mit gleicher Bittiefe; sonst AAC (Stereo 320 kbit/s, Mono 160, mehrkanalig 128 je Kanal). Jede Audiospur wird einzeln mit derselben Verstärkung bearbeitet, Kanallayout bleibt erhalten.
+- True Peak: Würde die Verstärkung das True-Peak-Limit des Presets überschreiten, arbeitet ein **True-Peak-Limiter** (4× Oversampling wie die Messung, 5 ms Lookahead, 80 ms Release, Kanäle gekoppelt). Ceiling = Limit − 0,5 dB bei PCM bzw. − 0,8 dB bei AAC (AAC erzeugt beim Kodieren eigene Überschwinger; mit 0,3 dB lag PCM laut ffmpeg genau auf dem Limit).
+- Weil der Limiter Lautheit kostet, wird vor dem Export simuliert und die Verstärkung nachgeregelt (`Normalizer.solveGain`, bis ±0,05 LU, max. 6 Durchläufe). Ohne Limiter ist es reine Verstärkung (Ziel − gemessen).
+- Getestet (Headless, Stand 19.12.2026): MP4/AAC und MOV/ProRes+PCM, Ziel −14 und −23 LUFS, leiser und lauter → Ergebnis ±0,06 LU, ffmpeg `ebur128` bestätigt −14,0 / −23,0 LUFS, True Peak unter dem Limit; Bild/Ton starten synchron bei 0. Headless-Test: `VIDEOMASTER_NORMALIZE=in.mp4 VIDEOMASTER_OUT=out.mp4 VIDEOMASTER_TARGET=-14 VIDEOMASTER_TP=-1 .build/release/VideoMaster`.
+- Popover und Sicherungsdialog in der echten App angesehen; der Export über den Dialog selbst wurde nur headless geprüft, nicht per Klick in der App.
