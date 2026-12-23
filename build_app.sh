@@ -15,7 +15,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 <dict>
   <key>CFBundleName</key><string>VideoMaster</string>
   <key>CFBundleDisplayName</key><string>VideoMaster</string>
-  <key>CFBundleIdentifier</key><string>local.videomaster.app</string>
+  <key>CFBundleIdentifier</key><string>one.olthuis.videomaster</string>
   <key>CFBundleExecutable</key><string>VideoMaster</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
